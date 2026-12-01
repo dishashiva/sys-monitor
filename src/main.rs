@@ -174,10 +174,17 @@ fn collect() -> Snapshot {
         updated: Utc::now().to_rfc3339(),
     }
 }
+fn finding_json(f: &Finding) -> Value {
+    let mut html = String::new();
+    pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new(&f.analysis));
+    let mut value = serde_json::to_value(f).expect("finding serializes");
+    value["analysis_html"] = Value::String(ammonia::clean(&html));
+    value
+}
 async fn dashboard(State(app): State<Shared>) -> Json<Value> {
     let snap = app.snapshot.lock().unwrap().clone();
     let findings = app.findings.lock().unwrap().clone();
-    Json(json!({"snapshot":snap,"findings":findings}))
+    Json(json!({"snapshot":snap,"findings":findings.iter().map(finding_json).collect::<Vec<_>>() }))
 }
 async fn index() -> impl IntoResponse {
     (
@@ -233,13 +240,13 @@ async fn analyze(
         title: "AI analysis ready".into(),
         detail: "Review the agents’ assessment against the original log evidence.".into(),
         analysis: format!(
-            "Log reader:\n{}\n\nRoot cause:\n{}\n\nRemediation:\n{}",
+            "## Log reader\n\n{}\n\n## Root cause\n\n{}\n\n## Remediation\n\n{}",
             stages[0], stages[1], stages[2]
         ),
         action: "Recommendations only · no system changes made".into(),
     };
     app.findings.lock().unwrap().insert(0, finding.clone());
-    Ok(Json(json!(finding)))
+    Ok(Json(finding_json(&finding)))
 }
 fn internal(e: impl std::fmt::Display) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
@@ -330,3 +337,21 @@ async fn main() {
     axum::serve(listener, router).await.unwrap();
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finding_markdown_is_formatted_and_untrusted_html_is_sanitized() {
+        let finding = Finding {
+            time: String::new(), severity: "review".into(), title: String::new(),
+            detail: String::new(), analysis: "## Result\n\n**Important**\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1))".into(), action: String::new(),
+        };
+        let value = finding_json(&finding);
+        let html = value["analysis_html"].as_str().unwrap();
+        assert!(html.contains("<h2>Result</h2>"));
+        assert!(html.contains("<strong>Important</strong>"));
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("javascript:"));
+    }
+}
