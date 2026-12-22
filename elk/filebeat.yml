@@ -1,0 +1,11 @@
+filebeat.inputs:
+  - type: filestream
+    id: sentinel-system
+    enabled: true
+    paths:
+      - /var/log/syslog
+      - /var/log/auth.log
+      - /var/log/messages
+      - /var/log/secure
+output.logstash:
+  hosts: ["127.0.0.1:5044"]
